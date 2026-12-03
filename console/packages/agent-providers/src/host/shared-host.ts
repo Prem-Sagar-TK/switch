@@ -588,7 +588,13 @@ export async function runSharedHost(
             report.kind !== 'activity'
           )
             throw error;
-          if (report.row.error_kind) {
+          if (report.row.usage_limit_resets_at) {
+            const { usage_limit_resets_at: _resetsAt, ...row } = report.row;
+            console.warn(
+              `Switch does not take when the usage limit that stopped turn ${row.turn_id} lifts, so it cannot resume the agent then: ${error.message}`
+            );
+            report = { kind: 'activity', row };
+          } else if (report.row.error_kind) {
             const { error_kind: _errorKind, ...row } = report.row;
             console.warn(
               `Switch does not take why turn ${row.turn_id} failed, so its usage data says only that it did: ${error.message}`
@@ -629,7 +635,8 @@ export async function runSharedHost(
           event,
           (turnId) => host!.originOf(turnId),
           (turnId) => host!.usageOf(turnId),
-          (turnId) => host!.errorKindOf(turnId)
+          (turnId) => host!.errorKindOf(turnId),
+          (turnId) => host!.limitResetsAtOf(turnId)
         );
         for (const item of reports) {
           try {

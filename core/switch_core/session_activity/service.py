@@ -232,6 +232,7 @@ class AgentSessionActivityService:
         subagent: bool = False,
         delivery: str | None = None,
         error_kind: str | None = None,
+        usage_limit_resets_at: datetime | None = None,
         announcer: Announcer | None = None,
     ) -> bool:
         """Record one step of a turn. False when a revision at least as new is stored.
@@ -239,6 +240,8 @@ class AgentSessionActivityService:
         `usage` is what the turn spent, and only a turn's own row, reported as
         ended, carries it. `error_kind` is why a turn ended in an error, as
         its host read the provider's failure, and only that row carries it.
+        `usage_limit_resets_at` is when the provider's usage limit that
+        stopped such a turn lifts, and only a rate-limited turn's row carries it.
         The first report of a turn's end is counted (`turn_ended`).
 
         With an `announcer`, the step is announced through it once its
@@ -288,6 +291,16 @@ class AgentSessionActivityService:
                 "INVALID_EVENT",
                 "Only a failed turn's own row says why it failed, as one of "
                 f"{', '.join(TURN_ERROR_KINDS)}.",
+            )
+        if usage_limit_resets_at is not None and error_kind != "rate_limited":
+            raise SessionError(
+                "INVALID_EVENT",
+                "Only a turn that failed at its provider's usage limit says when "
+                "that limit lifts.",
+            )
+        if usage_limit_resets_at is not None and usage_limit_resets_at.tzinfo is None:
+            raise SessionError(
+                "INVALID_EVENT", "When a usage limit lifts is given with its offset."
             )
         if len(title) > MAX_TITLE_CHARS or len(text) > MAX_TEXT_CHARS:
             raise SessionError(

@@ -26,6 +26,7 @@ const origin: Origin = {
 const originOf = (turnId: string) => (turnId === 'turn' ? origin : null);
 const noUsage = () => [];
 const noKind = () => null;
+const noReset = () => null;
 const OCCURRED = '2026-09-24T12:00:00.000Z';
 
 function event(sequence: number, body: ServerEvent['body']): ServerEvent {
@@ -82,7 +83,9 @@ const placed = { room_id: 'room-1', thread_id: 'sw_asked', message_id: 'sw_asked
 
 it('reports the turn itself as a row revised by event sequence, placed where it was asked', async () => {
   const lines = await reporter();
-  expect(rows(lines.reports(event(4, turn('running')), originOf, noUsage, noKind))).toEqual([
+  expect(
+    rows(lines.reports(event(4, turn('running')), originOf, noUsage, noKind, noReset))
+  ).toEqual([
     {
       turn_id: 'turn',
       item_id: 'turn',
@@ -105,10 +108,10 @@ it("carries an ended turn's usage on its row, and nothing on a turn still runnin
   ];
   const usageOf = (turnId: string) => (turnId === 'turn' ? spent : []);
   expect(
-    rows(lines.reports(event(1, turn('running')), originOf, usageOf, noKind))[0]
+    rows(lines.reports(event(1, turn('running')), originOf, usageOf, noKind, noReset))[0]
   ).not.toHaveProperty('usage');
   expect(
-    rows(lines.reports(event(2, turn('completed')), originOf, usageOf, noKind))[0]?.usage
+    rows(lines.reports(event(2, turn('completed')), originOf, usageOf, noKind, noReset))[0]?.usage
   ).toEqual([
     {
       model: 'big',
@@ -119,7 +122,7 @@ it("carries an ended turn's usage on its row, and nothing on a turn still runnin
     },
   ]);
   expect(
-    rows(lines.reports(event(3, turn('error')), originOf, noUsage, noKind))[0]
+    rows(lines.reports(event(3, turn('error')), originOf, noUsage, noKind, noReset))[0]
   ).not.toHaveProperty('usage');
 });
 
@@ -127,17 +130,36 @@ it('carries why an ended turn failed on its row, and nothing on any other turn',
   const lines = await reporter();
   const kindOf = (turnId: string) => (turnId === 'turn' ? ('overloaded' as const) : null);
   expect(
-    rows(lines.reports(event(1, turn('running')), originOf, noUsage, kindOf))[0]
+    rows(lines.reports(event(1, turn('running')), originOf, noUsage, kindOf, noReset))[0]
   ).not.toHaveProperty('error_kind');
   expect(
-    rows(lines.reports(event(2, turn('completed')), originOf, noUsage, kindOf))[0]
+    rows(lines.reports(event(2, turn('completed')), originOf, noUsage, kindOf, noReset))[0]
   ).not.toHaveProperty('error_kind');
   expect(
-    rows(lines.reports(event(3, turn('error')), originOf, noUsage, kindOf))[0]?.error_kind
+    rows(lines.reports(event(3, turn('error')), originOf, noUsage, kindOf, noReset))[0]?.error_kind
   ).toBe('overloaded');
   expect(
-    rows(lines.reports(event(4, turn('error')), originOf, noUsage, noKind))[0]
+    rows(lines.reports(event(4, turn('error')), originOf, noUsage, noKind, noReset))[0]
   ).not.toHaveProperty('error_kind');
+});
+
+it('carries when the usage limit that stopped a failed turn lifts, and nothing on any other turn', async () => {
+  const lines = await reporter();
+  const resetsAt = Date.UTC(2026, 10, 11, 8, 40);
+  const resetOf = (turnId: string) => (turnId === 'turn' ? resetsAt : null);
+  expect(
+    rows(lines.reports(event(1, turn('running')), originOf, noUsage, noKind, resetOf))[0]
+  ).not.toHaveProperty('usage_limit_resets_at');
+  expect(
+    rows(lines.reports(event(2, turn('completed')), originOf, noUsage, noKind, resetOf))[0]
+  ).not.toHaveProperty('usage_limit_resets_at');
+  expect(
+    rows(lines.reports(event(3, turn('error')), originOf, noUsage, noKind, resetOf))[0]
+      ?.usage_limit_resets_at
+  ).toBe('2026-11-11T08:40:00.000Z');
+  expect(
+    rows(lines.reports(event(4, turn('error')), originOf, noUsage, noKind, noReset))[0]
+  ).not.toHaveProperty('usage_limit_resets_at');
 });
 
 it('places a turn in its origin thread when it has one', async () => {
@@ -147,7 +169,8 @@ it('places a turn in its origin thread when it has one', async () => {
       event(1, turn('queued')),
       () => ({ ...origin, threadId: 'sw_thread' }),
       noUsage,
-      noKind
+      noKind,
+      noReset
     )
   );
   expect(row).toMatchObject({ room_id: 'room-1', thread_id: 'sw_thread', message_id: 'sw_asked' });
@@ -183,7 +206,7 @@ it('reports every message and tool item, streamed parts included, as its own row
           text: 'more',
         })
       ),
-    ].flatMap((e) => lines.reports(e, originOf, noUsage, noKind))
+    ].flatMap((e) => lines.reports(e, originOf, noUsage, noKind, noReset))
   );
   expect(
     reported.map((row) => [row.item_id, row.kind, row.revision, row.status, row.title, row.text])
@@ -205,7 +228,9 @@ it('reports each user message at its own origin, falling back to the turn origin
       item({ kind: 'user-message', delivery: 'steered', origin: steered }),
       item({ kind: 'user-message', delivery: 'queued', origin: null }),
       item({ kind: 'tool-activity', origin: steered }),
-    ].flatMap((body, index) => lines.reports(event(index + 1, body), originOf, noUsage, noKind))
+    ].flatMap((body, index) =>
+      lines.reports(event(index + 1, body), originOf, noUsage, noKind, noReset)
+    )
   );
   expect(reported[0]).toMatchObject({
     room_id: 'room-1',
@@ -228,7 +253,8 @@ it('reports a room message in the words its sender wrote, not the prompt around 
       event(1, item({ kind: 'user-message', delivery: 'steered', text: prompt })),
       originOf,
       noUsage,
-      noKind
+      noKind,
+      noReset
     )
   );
   expect(row!.text).toBe('No, use the other file');
@@ -237,7 +263,8 @@ it('reports a room message in the words its sender wrote, not the prompt around 
       event(2, item({ kind: 'user-message', text: 'typed here' })),
       originOf,
       noUsage,
-      noKind
+      noKind,
+      noReset
     )
   );
   expect(typed!.text).toBe('typed here');
@@ -246,7 +273,7 @@ it('reports a room message in the words its sender wrote, not the prompt around 
 it('says nothing of delivery for a message that started its own turn', async () => {
   const lines = await reporter();
   const [row] = rows(
-    lines.reports(event(1, item({ kind: 'user-message' })), originOf, noUsage, noKind)
+    lines.reports(event(1, item({ kind: 'user-message' })), originOf, noUsage, noKind, noReset)
   );
   expect(row).not.toHaveProperty('delivery');
 });
@@ -258,7 +285,8 @@ it('truncates long titles and texts', async () => {
       event(1, item({ title: 't'.repeat(600), text: 'x'.repeat(9000) })),
       originOf,
       noUsage,
-      noKind
+      noKind,
+      noReset
     )
   );
   expect(Array.from(row!.title)).toHaveLength(500);
@@ -276,7 +304,7 @@ it('reports a notice in the running turn, and in a turn that just ended', async 
     event(4, turn('error')),
     event(5, notice('The turn failed')),
     event(6, notice('Model changed')),
-  ].flatMap((e) => lines.reports(e, originOf, noUsage, noKind));
+  ].flatMap((e) => lines.reports(e, originOf, noUsage, noKind, noReset));
   const notices = rows(reported).filter((row) => row.kind === 'notice');
   expect(notices).toEqual([
     {
@@ -299,7 +327,7 @@ it('knows the running turn after a restart from the events it already reported',
   const lines = await reporter();
   lines.catchUp([event(1, turn('running'))]);
   expect(
-    rows(lines.reports(event(2, notice('Still going')), originOf, noUsage, noKind))
+    rows(lines.reports(event(2, notice('Still going')), originOf, noUsage, noKind, noReset))
   ).toMatchObject([{ turn_id: 'turn', item_id: 'notice:2' }]);
 });
 
@@ -324,7 +352,8 @@ it('opens an approval with its options and closes it when it settles', async () 
     }),
     originOf,
     noUsage,
-    noKind
+    noKind,
+    noReset
   );
   expect(opened).toEqual([
     {
@@ -355,7 +384,8 @@ it('opens an approval with its options and closes it when it settles', async () 
       }),
       originOf,
       noUsage,
-      noKind
+      noKind,
+      noReset
     )
   ).toEqual([{ kind: 'approval.close', requestId: 'permission' }]);
 });
@@ -392,7 +422,8 @@ it('opens questions with every question and its options', async () => {
     }),
     originOf,
     noUsage,
-    noKind
+    noKind,
+    noReset
   );
   expect(opened).toEqual([
     {
@@ -452,7 +483,7 @@ it('reports child progress with stable placement and identity through journal re
     origin: null,
   };
   const first = event(1, { type: 'item.upsert', item });
-  const reports = source.reports(first, originOf, noUsage, noKind);
+  const reports = source.reports(first, originOf, noUsage, noKind, noReset);
   expect(reports).toMatchObject([
     {
       kind: 'activity',
@@ -475,7 +506,8 @@ it('reports child progress with stable placement and identity through journal re
       event(2, { type: 'item.upsert', item: { ...item, revision: 2, status: 'failed' } }),
       originOf,
       noUsage,
-      noKind
+      noKind,
+      noReset
     )
   ).toMatchObject([{ row: { item_id: item.itemId, revision: 2, status: 'failed' } }]);
 });

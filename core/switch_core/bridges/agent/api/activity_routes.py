@@ -113,6 +113,10 @@ class ActivityReport(BaseModel):
         Literal["rate_limited", "auth", "overloaded", "too_large", "network", "other"]
         | None
     ) = None
+    # When the provider's usage limit that stopped the turn lifts, on a
+    # rate-limited turn's own row, where the provider said. Hosts that
+    # predate it do not send it.
+    usage_limit_resets_at: datetime | None = None
 
 
 class OptionIn(BaseModel):
@@ -231,6 +235,7 @@ async def report_activity(
         subagent=body.subagent,
         delivery=body.delivery,
         error_kind=body.error_kind,
+        usage_limit_resets_at=body.usage_limit_resets_at,
         revision=body.revision,
         status=body.status,
         title=body.title,
