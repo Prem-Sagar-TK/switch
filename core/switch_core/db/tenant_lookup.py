@@ -1,4 +1,4 @@
-"""The whole exemption from row-level security, written out as twenty-four functions.
+"""The whole exemption from row-level security, written out as twenty-five functions.
 
 Row-level security is enforced by `require_tenant_id()` (`db/rls_ddl.py`),
 which raises when no tenant is bound. That is the property everything else
@@ -214,7 +214,7 @@ on anywhere in it. It discloses which workspaces have a decision waiting at
 that moment, which says that auto-route is on and in use there; the sweep is
 its only caller.
 
-**The nineteenth to the twenty-fourth are the same question for the other
+**The nineteenth to the twenty-fifth are the same question for the other
 background sweeps**: which workspaces have something due right now. Each
 sweep used to bind every tenant in turn, every few seconds and on every
 process, to find the few with work, so an idle server's database load grew
@@ -236,6 +236,9 @@ with tenants times processes. Each one now asks first and binds only those:
   the time the caller passes.
 - `tenants_with_room_schedules_due`: an unpaused room schedule whose next
   run is at or before the time the caller passes.
+- `tenants_with_resume_waits_due`: a session stopped at its provider's usage
+  limit whose room has not been told, or whose limit has lifted by the time
+  the caller passes (`agent_resume_waits`).
 
 They disclose which workspaces have that work at that moment: that a
 multi-file post is in flight, an agent is working, a person's erasure is
@@ -338,7 +341,7 @@ class TenantLookup:
         return f"{self.name}({', '.join('text' for _ in self.arguments)})"
 
 
-# The twenty-four of them. Ordered as the three shapes above: enumeration, then
+# The twenty-five of them. Ordered as the three shapes above: enumeration, then
 # credential resolution, then deriving a tenant from an identifier in hand.
 TENANT_LOOKUPS: tuple[TenantLookup, ...] = (
     TenantLookup(
@@ -641,6 +644,21 @@ TENANT_LOOKUPS: tuple[TenantLookup, ...] = (
         ),
     ),
     TenantLookup(
+        name="tenants_with_resume_waits_due",
+        arguments=("now",),
+        query=(
+            "SELECT DISTINCT tenant_id FROM agent_resume_waits "
+            "WHERE (announced IS false AND state IN ('waiting', 'gave_up')) "
+            "OR (state = 'waiting' AND resume_at <= p_now::timestamptz) "
+            "ORDER BY tenant_id"
+        ),
+        purpose=(
+            "The workspaces with an agent session stopped at its provider's "
+            "usage limit that its room has not been told about or that is due "
+            "to be asked to carry on, so the resume loop binds only those."
+        ),
+    ),
+    TenantLookup(
         name="tenant_of_messaging_install",
         arguments=("platform", "external_workspace_id"),
         query=(
@@ -713,12 +731,12 @@ def attach_tenant_lookups(metadata: MetaData) -> None:
 # ── Calling them ──────────────────────────────────────────────────────────────
 
 # One `text()` per lookup, written out rather than assembled from `lookup.name`
-# at call time: the twenty-four names are fixed and known here, so there is nothing
+# at call time: the twenty-five names are fixed and known here, so there is nothing
 # for a call site to build. Each bind is named after the lookup's own argument,
 # which is what lets `_call` zip them positionally against the dataclass and
 # fail loudly on a mismatch rather than binding the workspace to the platform.
 # The assertion below is what keeps this dict from quietly falling behind
-# `TENANT_LOOKUPS`: a twenty-fifth lookup with no entry here fails at import, not
+# `TENANT_LOOKUPS`: a twenty-sixth lookup with no entry here fails at import, not
 # with a `KeyError` on whatever request reaches it first.
 _LOOKUP_STATEMENTS: dict[str, TextClause] = {
     "all_tenant_ids": text("SELECT tenant_id FROM all_tenant_ids() AS tenant_id"),
@@ -793,6 +811,9 @@ _LOOKUP_STATEMENTS: dict[str, TextClause] = {
     ),
     "tenants_with_room_schedules_due": text(
         "SELECT tenant_id FROM tenants_with_room_schedules_due(:now) AS tenant_id"
+    ),
+    "tenants_with_resume_waits_due": text(
+        "SELECT tenant_id FROM tenants_with_resume_waits_due(:now) AS tenant_id"
     ),
 }
 
@@ -912,6 +933,16 @@ async def tenants_with_room_schedules_due(
     return await _call(
         session_factory,
         TENANT_LOOKUPS_BY_NAME["tenants_with_room_schedules_due"],
+        _instant(now),
+    )
+
+
+async def tenants_with_resume_waits_due(
+    session_factory: async_sessionmaker[AsyncSession], now: datetime
+) -> list[str]:
+    return await _call(
+        session_factory,
+        TENANT_LOOKUPS_BY_NAME["tenants_with_resume_waits_due"],
         _instant(now),
     )
 

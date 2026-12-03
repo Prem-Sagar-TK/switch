@@ -407,6 +407,33 @@ it('knows what a turn spent from the moment it reads as ended, and after a resta
   expect(recovered.usageOf('never-ran')).toEqual([]);
 });
 
+it('knows when the usage limit that stopped a turn lifts, and after a restart', async () => {
+  const { host, emit, root } = await start('claude');
+  const resetsAt = Date.UTC(2026, 10, 11, 8, 40);
+  await host.command(message('limited'));
+  await until(() => expect(host.snapshot().turns[0]?.status).toBe('running'));
+  emit({
+    type: 'turn.completed',
+    turnId: 'limited',
+    outcome: 'error',
+    message: "You've hit your usage limit",
+    usageLimit: { resetsAt },
+    usage: [],
+  });
+  await until(() => expect(host.limitResetsAtOf('limited')).toBe(resetsAt));
+  expect(host.errorKindOf('limited')).toBe('rate_limited');
+  await host.command(message('fine'));
+  await until(() => expect(host.snapshot().turns[1]?.status).toBe('running'));
+  emit({ type: 'turn.completed', turnId: 'fine', outcome: 'completed', usage: [] });
+  await until(() => expect(host.snapshot().turns[1]?.status).toBe('completed'));
+  await host.shutdown();
+  const next = setup('claude');
+  const recovered = await startHost(root, next.config, next.adapter);
+  hosts.push(recovered);
+  expect(recovered.limitResetsAtOf('limited')).toBe(resetsAt);
+  expect(recovered.limitResetsAtOf('fine')).toBeNull();
+});
+
 it('resets into a new epoch and native conversation while retaining history', async () => {
   const { host, adapter, emit, root } = await start('claude');
   await host.command(message('old-turn'));

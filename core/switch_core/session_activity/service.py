@@ -41,6 +41,7 @@ from switch_core.db.session_activity_notify_ddl import (
     session_activity_item_announcement,
 )
 from switch_core.db.session_scope import tenant_session
+from switch_core.db.stores.agent_resume_wait_store import AgentResumeWaitStore
 from switch_core.db.stores.agent_session_store import AgentSessionStore
 from switch_core.db.stores.agent_store import AgentStore
 from switch_core.db.stores.client_store import ClientStore
@@ -197,6 +198,7 @@ class AgentSessionActivityService:
         self._approvals = ApprovalRequestStore()
         self._activity = AgentSessionActivityStore()
         self._usage = UsageStore()
+        self._resume_waits = AgentResumeWaitStore()
         self._rooms = RoomStore()
         self._external_users = ExternalUserStore()
         self._addressing = AddressingResolver(
@@ -372,6 +374,20 @@ class AgentSessionActivityService:
                     await self._meter_turn(db, tenant_id, agent_id)
                 if ended:
                     await self._meter_tokens(db, tenant_id, agent_id, usage)
+                await self._track_resume_wait(
+                    db,
+                    tenant_id,
+                    agent_id,
+                    session_id,
+                    turn_id=turn_id,
+                    started=prior_status is None and status not in TURN_ENDED,
+                    ended=ended,
+                    room_id=room_id,
+                    thread_id=thread_id,
+                    message_id=message_id,
+                    usage_limit_resets_at=usage_limit_resets_at,
+                    occurred_at=occurred_at,
+                )
         if moved and announcer is not None:
             announcer.announce(
                 SESSION_ACTIVITY_CHANNEL,
@@ -400,6 +416,48 @@ class AgentSessionActivityService:
                 source=current_attribution().source,
             )
         return moved
+
+    async def _track_resume_wait(
+        self,
+        db: AsyncSession,
+        tenant_id: str,
+        agent_id: str,
+        session_id: str,
+        *,
+        turn_id: str,
+        started: bool,
+        ended: bool,
+        room_id: str | None,
+        thread_id: str | None,
+        message_id: str | None,
+        usage_limit_resets_at: datetime | None,
+        occurred_at: datetime,
+    ) -> None:
+        """Keep the session's wait for its usage limit to lift in step with
+        its turns (`AgentResumeWait`): a turn that stops at the limit, in a
+        room, with a time the limit lifts, records one; a turn starting
+        cancels one still waiting, since someone took over; and a turn ending
+        any other way closes it. A turn with no room has nowhere to be asked
+        to carry on, so it is not waited on."""
+        if started:
+            await self._resume_waits.cancel_waiting(db, agent_id, session_id, room_id)
+        if not ended:
+            return
+        if usage_limit_resets_at is not None and room_id is not None:
+            await self._resume_waits.record_limit(
+                db,
+                tenant_id=tenant_id,
+                agent_id=agent_id,
+                session_id=session_id,
+                turn_id=turn_id,
+                room_id=room_id,
+                thread_id=thread_id,
+                message_id=message_id,
+                resets_at=usage_limit_resets_at,
+                stopped_at=occurred_at,
+            )
+        else:
+            await self._resume_waits.close(db, agent_id, session_id, room_id)
 
     async def _meter_turn(
         self, db: AsyncSession, tenant_id: str, agent_id: str

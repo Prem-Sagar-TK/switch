@@ -89,6 +89,7 @@ WORKSPACE_TABLES: dict[str, Handling] = {
     "agent_events": "deleted",
     "agent_poll_positions": "deleted",
     "agent_position_tickets": "deleted",
+    "agent_resume_waits": "deleted",
     "agent_room_reads": "deleted",
     "agent_runtime_states": "deleted",
     "agent_session_command_relays": "deleted",
