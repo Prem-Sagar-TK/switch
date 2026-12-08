@@ -238,6 +238,41 @@ async def test_an_error_kind_anywhere_but_a_failed_turn_or_unknown_is_a_422(
     assert response.status_code == status
 
 
+async def test_a_rate_limited_turn_may_say_when_its_limit_lifts(client):
+    response = await client.post(
+        f"/agent-sessions/{SESSION}/activity",
+        json=_ended_turn(
+            status="error",
+            error_kind="rate_limited",
+            usage_limit_resets_at="2026-11-11T08:40:00Z",
+        ),
+    )
+    assert response.json() == {"recorded": True}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _ended_turn(usage_limit_resets_at="2026-11-11T08:40:00Z"),
+        _ended_turn(
+            status="error",
+            error_kind="auth",
+            usage_limit_resets_at="2026-11-11T08:40:00Z",
+        ),
+        _ended_turn(
+            status="error",
+            error_kind="rate_limited",
+            usage_limit_resets_at="2026-11-11T08:40:00",
+        ),
+    ],
+)
+async def test_a_reset_time_on_anything_but_a_rate_limited_turn_or_without_offset_is_a_422(
+    client, body
+):
+    response = await client.post(f"/agent-sessions/{SESSION}/activity", json=body)
+    assert response.status_code == 422
+
+
 async def test_a_questions_request_over_http(client, service, people):
     opened = await client.post(
         f"/agent-sessions/{SESSION}/approvals",

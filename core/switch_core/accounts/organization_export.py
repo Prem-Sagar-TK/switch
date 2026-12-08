@@ -215,6 +215,7 @@ EXCLUDED_TABLES: dict[str, str] = {
     "agent_connection_rooms": "Which rooms each live agent connection serves: plumbing.",
     "agent_session_placements": "Which connection holds each agent session now: plumbing.",
     "agent_session_command_relays": "Session commands waiting for the process that can deliver them: a queue.",
+    "agent_resume_waits": "Sessions waiting for a provider's usage limit to lift before Switch asks them to carry on: a queue.",
     "agent_runtime_states": "Whether each agent is busy right now, refreshed as it works: transient state.",
     "agent_controller_operations": "Commands queued for a device (start or stop an agent) and their results: a queue.",
     "agent_controller_enrollment_codes": "One-time codes a device enrolls with, used or expired within minutes; the devices are in agent_controllers.",

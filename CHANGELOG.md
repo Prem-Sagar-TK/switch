@@ -285,6 +285,19 @@ version of their own to them without also giving them a release of their own.
   `whoami` tool, as Cloudflare's API refuses the server's tokens.
   Disconnecting revokes the sign-in at Cloudflare, which also ends the
   access agents were given (#828).
+- **Agents carry on by themselves once their provider's usage limit lifts.**
+  When an agent's turn stops at its provider's usage limit and the host says
+  when the limit lifts (`usage_limit_resets_at` on the turn's activity
+  report), Switch tells the room when it will ask the agent to continue, and
+  at that time posts a message in the turn's thread, on behalf of the agent's
+  owner, asking it to carry on from where it stopped rather than start over.
+  A person who messages the agent first takes over and cancels it. Switch
+  asks at most three times in a row, and does not wait for a limit that
+  lifts more than a week ahead, telling the room instead. Waits are kept in
+  the database (`agent_resume_waits`, added by a migration with its
+  row-level security policy and the lookup `tenants_with_resume_waits_due`),
+  so they survive a restart, and the loop runs on one process at a time with
+  each request claimed before it is posted, so it is sent once (#1771).
 - **The Salesforce connection.** A person connects Salesforce from Switch
   Console, and a granted agent reads, queries, creates and updates records, as
   that person, through Salesforce's hosted SObject Mutations MCP server, which
@@ -10358,6 +10371,12 @@ published on its own.
   When git or gh reaches for a repository that is in the agent's GitHub grant
   but that Switch can't reach now, the session tells the agent so, and that
   its owner fixes it in Switch, rather than calling it ungranted.
+- **A turn stopped at the provider's usage limit says when the limit lifts.**
+  The session host keeps the reset time the provider reported with the
+  turn's end, in its durable inbox so it survives a restart, and reports it
+  to Switch as `usage_limit_resets_at` on the turn's failed row, so Switch
+  can ask the agent to carry on then. A server too old to take the field is
+  sent the report without it (#1771).
 - Serves the session-side half of service grants: granted skills in each
   session, the GitHub credential helper and `gh` wrapper, and scrubbing of
   issued tokens, as Switch Console does.

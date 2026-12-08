@@ -51,6 +51,12 @@ export type ActivityRow = {
    * that predates it takes the row.
    */
   error_kind?: TurnErrorKind;
+  /**
+   * When the provider's usage limit that stopped the turn lifts, on its own
+   * row once it has ended in an error, where the provider said. Left out
+   * otherwise, so a server that predates it takes the row.
+   */
+  usage_limit_resets_at?: string;
 };
 
 export type UsageRow = {
@@ -132,7 +138,8 @@ export class ActivityReporter {
     event: ServerEvent,
     originOf: (turnId: string) => Origin | null,
     usageOf: (turnId: string) => TokenUsage[],
-    errorKindOf: (turnId: string) => TurnErrorKind | null
+    errorKindOf: (turnId: string) => TurnErrorKind | null,
+    limitResetsAtOf: (turnId: string) => number | null
   ): Report[] {
     const body = event.body;
     const place = (turnId: string, itemOrigin?: Origin | null): Placement => {
@@ -149,6 +156,7 @@ export class ActivityReporter {
       case 'turn.upsert': {
         const usage = ENDED.has(body.status) ? usageOf(body.turnId) : [];
         const errorKind = body.status === 'error' ? errorKindOf(body.turnId) : null;
+        const resetsAt = body.status === 'error' ? limitResetsAtOf(body.turnId) : null;
         return [
           {
             kind: 'activity',
@@ -165,6 +173,9 @@ export class ActivityReporter {
               occurred_at: event.occurredAt,
               ...(usage.length > 0 ? { usage: usage.map(usageRow) } : {}),
               ...(errorKind !== null ? { error_kind: errorKind } : {}),
+              ...(resetsAt !== null
+                ? { usage_limit_resets_at: new Date(resetsAt).toISOString() }
+                : {}),
             },
           },
         ];

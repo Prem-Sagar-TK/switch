@@ -53,6 +53,7 @@ from switch_core.db.models import (
     AgentControllerOperation,
     AgentEventRow,
     AgentPositionTicket,
+    AgentResumeWait,
     AgentRuntimeState,
     ApiKey,
     ApprovalRequest,
@@ -99,6 +100,7 @@ from switch_core.db.tenant_lookup import (
     tenants_with_login_checks_to_sweep,
     tenants_with_open_erasures,
     tenants_with_pending_decisions,
+    tenants_with_resume_waits_due,
     tenants_with_room_schedules_due,
 )
 from switch_core.tenant_context import tenant_scope
@@ -148,6 +150,7 @@ _ADDED_SINCE = {
     "tenants_with_room_schedules_due": "6ad4b2e3b0ea",
     "tenants_with_agent_changes_lapsed": "b8d3f1a6c2e4",
     "tenants_with_login_checks_to_sweep": "038de743f2c5",
+    "tenants_with_resume_waits_due": "ba933579f875",
 }
 
 # A third kind of change, and the quietest: a lookup whose body a later
@@ -779,6 +782,63 @@ class TestWhatTheyAnswer:
         assert fixture.tenant_a in recent
         assert fixture.tenant_b not in recent
         assert fixture.tenant_b in stale
+
+    async def test_tenants_with_resume_waits_due_sees_unannounced_and_lifted_waits(
+        self, rls_harness: RLSHarness
+    ) -> None:
+        fixture = await _two_populated_tenants(rls_harness)
+        now = datetime.now(UTC)
+        past = now - timedelta(seconds=1)
+        later = now + timedelta(hours=1)
+        async with rls_harness.owner() as session:
+            room_a, agent_a = await _room_and_agent(rls_harness, fixture.tenant_a)
+            room_b, agent_b = await _room_and_agent(rls_harness, fixture.tenant_b)
+            for tenant_id, room_id, agent_id, session_id, state, announced, at in (
+                # Told, and not yet lifted; already resumed; gave up and told.
+                (fixture.tenant_a, room_a, agent_a, "s-1", "waiting", True, later),
+                (fixture.tenant_a, room_a, agent_a, "s-2", "resumed", True, past),
+                (fixture.tenant_a, room_a, agent_a, "s-3", "gave_up", True, past),
+                # Lifted, so due.
+                (fixture.tenant_b, room_b, agent_b, "s-1", "waiting", True, past),
+            ):
+                session.add(
+                    AgentResumeWait(
+                        tenant_id=tenant_id,
+                        agent_id=agent_id,
+                        session_id=session_id,
+                        turn_id="t-1",
+                        room_id=room_id,
+                        resume_at=at,
+                        state=state,
+                        attempts=1,
+                        announced=announced,
+                    )
+                )
+            await session.commit()
+
+        found = await tenants_with_resume_waits_due(rls_harness.restricted, now)
+        assert fixture.tenant_b in found
+        assert fixture.tenant_a not in found
+
+        async with rls_harness.owner() as session:
+            session.add(
+                AgentResumeWait(
+                    tenant_id=fixture.tenant_a,
+                    agent_id=agent_a,
+                    session_id="s-4",
+                    turn_id="t-1",
+                    room_id=room_a,
+                    resume_at=later,
+                    state="waiting",
+                    attempts=1,
+                    announced=False,
+                )
+            )
+            await session.commit()
+
+        # Not lifted, but its room has not been told.
+        found = await tenants_with_resume_waits_due(rls_harness.restricted, now)
+        assert fixture.tenant_a in found
 
     async def test_a_moment_with_no_time_zone_is_refused(
         self, rls_harness: RLSHarness

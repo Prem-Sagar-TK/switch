@@ -76,6 +76,10 @@ _ALLOWED_MODULES = {
     # tenants with one to sweep, then bind each and work under its own
     # policy, the same shape as agent changes above.
     "switch_core.management.service",
+    # Agents stopped at their usage limit are announced and resumed from
+    # every tenant: enumerate the tenants with a wait to act on, then bind
+    # each and claim its waits under its own policy, as room schedules do.
+    "switch_core.agent_resume",
     # Service-token upkeep revokes tokens whose grant or owner is gone and
     # prunes issuance records past retention, in every tenant: enumerate,
     # then bind each tenant and work under its own policy, the same shape as

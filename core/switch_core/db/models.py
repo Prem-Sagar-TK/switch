@@ -4880,6 +4880,80 @@ class AgentSessionActivityItem(TenantScoped, Base):
     )
 
 
+AGENT_RESUME_WAIT_STATES = ("waiting", "resumed", "gave_up")
+
+
+class AgentResumeWait(TenantScoped, Base):
+    """A session stopped at its provider's usage limit, waiting to be asked to carry on.
+
+    One row per session. Recorded when the session's turn ends at the limit
+    and its host said when the limit lifts (`report_item`); Switch then asks
+    the agent to continue in the turn's room and thread at `resume_at`
+    (`agent_resume.py`).
+
+    `state` is `waiting` until that moment, `resumed` once the request to
+    carry on is claimed (an update only one process can win, so it is posted
+    once), and `gave_up` when Switch will not ask again: the session hit the
+    limit `attempts` times in a row after being resumed, or the limit lifts
+    too far ahead to wait for. `announced` is whether the room has been told
+    about the latest state. A person who messages the agent while it waits
+    cancels the wait, and a turn of the session that ends any other way
+    closes it.
+    """
+
+    __tablename__ = "agent_resume_waits"
+    __table_args__ = (
+        PrimaryKeyConstraint("tenant_id", "agent_id", "session_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "agent_id"],
+            ["agents.tenant_id", "agents.id"],
+            name="fk_agent_resume_waits_agent",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "room_id"],
+            ["rooms.tenant_id", "rooms.id"],
+            name="fk_agent_resume_waits_room",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "state IN ('waiting', 'resumed', 'gave_up')",
+            name="ck_agent_resume_waits_state",
+        ),
+        # The resume loop's two questions: which waits are due, and which the
+        # room has not yet been told about.
+        Index(
+            "ix_agent_resume_waits_due",
+            "resume_at",
+            postgresql_where=text("state = 'waiting'"),
+        ),
+        Index(
+            "ix_agent_resume_waits_unannounced",
+            "tenant_id",
+            postgresql_where=text("announced IS false"),
+        ),
+    )
+
+    agent_id: Mapped[str] = mapped_column(Text, nullable=False)
+    session_id: Mapped[str] = mapped_column(Text, nullable=False)
+    # The turn that last stopped at the limit, and where it was asked.
+    turn_id: Mapped[str] = mapped_column(Text, nullable=False)
+    room_id: Mapped[str] = mapped_column(Text, nullable=False)
+    thread_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    message_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resume_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    state: Mapped[str] = mapped_column(Text, nullable=False)
+    # How many times in a row this session has stopped at the limit.
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    announced: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class ApprovalRequestPost(TenantScoped, Base):
     """Where one approval request is shown on one bridge, and how it is named.
 

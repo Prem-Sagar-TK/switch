@@ -55,6 +55,10 @@ export const hostInboxRecordSchema = z.discriminatedUnion('type', [
     // Why the turn failed, for Switch's telemetry; absent when it did not, and
     // from a host that predates it.
     errorKind: z.enum(TURN_ERROR_KINDS).optional(),
+    // When the provider's usage limit that stopped the turn lifts (epoch ms);
+    // absent when it did not say, when no limit stopped it, and from a host
+    // that predates it.
+    limitResetsAt: z.number().int().nonnegative().optional(),
     // What the turn spent; absent from a host that predates it, or when the provider said nothing.
     usage: z
       .array(
@@ -216,6 +220,8 @@ export class HostedSession {
   private readonly usage = new Map<string, TokenUsage[]>();
   /** Why each failed turn failed, as `turnErrorKind` reads it. */
   private readonly errorKinds = new Map<string, TurnErrorKind>();
+  /** When the usage limit that stopped each such turn lifts (epoch ms), where the provider said. */
+  private readonly limitResets = new Map<string, number>();
   private readonly resumeOperations = new Set<string>();
   private readonly queue: Command[] = [];
   private readonly questions = new Map<string, PendingQuestion>();
@@ -292,6 +298,8 @@ export class HostedSession {
         this.finished.add(record.commandId);
         if (record.usage) this.usage.set(record.commandId, record.usage);
         if (record.errorKind) this.errorKinds.set(record.commandId, record.errorKind);
+        if (record.limitResetsAt !== undefined)
+          this.limitResets.set(record.commandId, record.limitResetsAt);
       }
       if (record.type === 'native') this.nativeId = record.nativeSessionId;
       if (record.type === 'stopped') this.stopped = true;
@@ -913,6 +921,14 @@ export class HostedSession {
   /** Why `turnId` failed, or null for a turn that did not. */
   errorKindOf(turnId: string): TurnErrorKind | null {
     return this.errorKinds.get(turnId) ?? null;
+  }
+
+  /**
+   * When the usage limit that stopped `turnId` lifts (epoch ms), or null for a
+   * turn no limit stopped or whose provider did not say when.
+   */
+  limitResetsAtOf(turnId: string): number | null {
+    return this.limitResets.get(turnId) ?? null;
   }
 
   /**
@@ -1879,15 +1895,18 @@ export class HostedSession {
         event.outcome === 'error'
           ? (event.errorKind ?? turnErrorKind(event.message ?? null, event.usageLimit ?? null))
           : null;
+      const limitResetsAt = event.usageLimit?.resetsAt ?? null;
       await this.inbox.append({
         type: 'finished',
         commandId: event.turnId,
         ...(errorKind !== null ? { errorKind } : {}),
+        ...(limitResetsAt !== null ? { limitResetsAt } : {}),
         ...(event.usage.length > 0 ? { usage: event.usage } : {}),
       });
       this.finished.add(event.turnId);
       if (event.usage.length > 0) this.usage.set(event.turnId, event.usage);
       if (errorKind !== null) this.noteErrorKind(event.turnId, errorKind);
+      if (limitResetsAt !== null) this.limitResets.set(event.turnId, limitResetsAt);
     }
     await this.publishAll(this.projector.ingest(event, Date.now()));
     if (event.type === 'turn.completed') {

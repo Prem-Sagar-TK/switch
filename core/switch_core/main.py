@@ -36,6 +36,7 @@ from switch_core.accounts.organization_purge import OrganizationPurge
 from switch_core.accounts.own_organizations import OutsideSwitch
 from switch_core.accounts.suspension import SuspensionEffects
 from switch_core.accounts.workos_offboarding import WorkOSOffboarding
+from switch_core.agent_resume import own_agent_resume
 from switch_core.announcer import Announcer
 from switch_core.box_cluster import box_cluster_at_boot
 from switch_core.bridges.agent.agent_change_requests import own_agent_change_lapses
@@ -1208,6 +1209,9 @@ async def run(config: SwitchConfig, process_id: str) -> bool:
         ScheduleLimits.from_config(config),
         telemetry,
     )
+    # Agents stopped at their provider's usage limit are asked to carry on
+    # once it lifts, from whichever process owns that (`agent_resume.py`).
+    own_agent_resume(ownership, session_factory, client_lifecycle)
     # Every process runs each tenant's admin actor, so the process that wrote
     # a message posts the heads-up it owes (`clients/mention_warnings.py`).
     router.use_admin(
